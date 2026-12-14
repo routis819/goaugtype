@@ -127,7 +127,7 @@ Go의 인터페이스 유니온에서 각 항(Term)은 구체 타입일 수도 �
 
 Go 표준 라이브러리의 `go/types` 패키지(`typeset.go`, `termlist.go`, `typeterm.go`, `union.go`, `instantiate.go`, `operand.go`, `assignments.go`)에는 이미 타입 셋 연산, 유니온 중복 검사, `implements`, 그리고 변수 대입/다중 반환 튜플 분해 로직이 구현되어 있으며, `golang.org/x/tools/internal/typeparams/copytermlist.go` 역시 이를 복사·변형하여 사용하고 있습니다.
 
-[`go.mod`](../go.mod)의 `go` 지시자가 기준 버전의 단일 진실 공급원(Single Source of Truth)으로 동작합니다. [`pkg/analyzer/adt.go`](../pkg/analyzer/adt.go)의 `UpstreamBaseRevision`과 [`upstream.json`](../upstream.json)의 `base_revision`은 항상 `go.mod` 버전에 일치해야 하며, `cmd/upstreamchecker`와 `scripts/release.sh`는 5중 무결성(`go.mod` ↔ `UpstreamBaseRevision` ↔ `upstream.json` ↔ 로컬 원본 스냅샷 + 패치 ↔ 업스트림 `golang/go`)을 강제합니다.
+[`go.mod`](../go.mod)는 최소 지원 Go 버전의 단일 진실 공급원(SSOT)이며, [`upstream.json`](../upstream.json)의 `base_revision`은 업스트림 `src/go/types` 스냅샷 리비전의 단일 진실 공급원(SSOT)입니다. `cmd/upstreamchecker`와 `scripts/release.sh`는 `go.mod <= base_revision` 불변식과 스냅샷 해시·패치 일관성(`upstream.json` ↔ 로컬 원본 스냅샷 + 패치 ↔ 업스트림 `golang/go`), 그리고 `go vet` (`stdversion`)을 통한 최소 Go 버전 호환성을 검증합니다.
 
 #### 업스트림(`src/go/types`) ↔ 원본 스냅샷 ↔ 패치 및 감시 매핑
 총 7개의 업스트림 원본 파일이 [`internal/upstream/testdata/gotypes/`](../internal/upstream/testdata/gotypes)에 **100% 무수정 상태**로 보관되며, 역할에 따라 **패치 후 사용 파일**(`typeterm.go`, `termlist.go` — [`internal/upstream/patches/`](../internal/upstream/patches)의 패치를 `go generate ./...` 또는 `./scripts/apply-patches.sh`로 적용)과 **감시 전용 참조 파일**(`typeset.go`, `union.go`, `instantiate.go`, `operand.go`, `assignments.go` — 스냅샷과 해시만 추적하며 [`pkg/analyzer/`](../pkg/analyzer) 내 대응 파일은 자체 어댑터 소스로 직접 유지보수)로 구분됩니다:
@@ -171,23 +171,22 @@ type SumTypeSet struct {
 #### 업스트림(`golang/go`) 코드 변경 자동 추적 전략
 참조 원본인 7개 파일 `src/go/types/{typeset,termlist,typeterm,union,instantiate,assignments,operand}.go`(원본 소스: `src/cmd/compile/internal/types2/`)가 향후 Go 버전에서 변경되었는지 정확하고 안정적으로 추적하기 위해 설정 파일과 전용 CLI 도구(`./cmd/upstreamchecker`), 그리고 래퍼 스크립트(`./scripts`)로 구성된 체계를 구축합니다:
 
-1. **기준 리비전 설정 파일 (`upstream.json`) 및 코드 상수 (`analyzer.UpstreamBaseRevision`)**:
-   - `go.mod`의 `go` 지시자가 기준 버전의 단일 진실 공급원입니다.
-   - `upstream.json`에 디렉토리 매핑(`snapshot_dir`, `patch_dir`, `target_dir`), `golang/go`의 기준 리비전(`base_revision`), 그리고 `files` 배열(`upstream`, `snapshot`, `patch`, `target`, `sha256`)을 선언적으로 기록합니다.
-   - `pkg/analyzer/adt.go`에 `UpstreamBaseRevision` 상수를 선언하여 `go.mod` 버전과 동기화합니다.
+1. **기준 리비전 설정 파일 (`upstream.json`)**:
+   - `upstream.json`은 `golang/go` 스냅샷 기준 태그(`base_revision`), 디렉토리 매핑(`snapshot_dir`, `patch_dir`, `target_dir`), 그리고 `files` 배열(`upstream`, `snapshot`, `patch`, `target`, `sha256`)의 단일 진실 공급원(SSOT)입니다.
+   - `go.mod`는 최소 지원 Go 버전을 독립적으로 관리합니다(`go.mod <= base_revision`).
 2. **비교 및 검증 CLI 도구 (`./cmd/upstreamchecker`)**:
-   - 쉘 스크립트로는 처리하기 까다로운 GitHub API/Git 태그 해석, 파일별 해시 대조를 수행하는 Go 프로그램입니다.
-   - **기본 실행 (인자 없음)**: `go.mod`에 선언된 Go 버전을 기본 타겟으로 설정하고, 5중 일관성을 검증합니다.
+   - `go.mod <= base_revision` 검증, 스냅샷 해시 및 패치 드리프트 검사, 그리고 로컬/원격 Go 릴리즈와의 파일별 해시 대조를 수행하는 Go 프로그램입니다.
+   - **기본 실행 (인자 없음)**: `upstream.json`의 `base_revision`을 기본 타겟으로 설정하여 검증합니다.
    - **최신 릴리즈 (`-target latest`)**: GitHub `golang/go`의 최신 정식 릴리즈 태그와 비교합니다.
    - **로컬 툴체인 (`-target local`)**: 로컬 `$(go env GOROOT)/src/go/types`와 비교합니다.
    - **특정 리비전 지정 (`-target <revision>`)**: 명시된 특정 태그, 커밋 SHA 또는 브랜치와 비교합니다.
-   - **스냅샷 동기화 (`-sync`)**: 원본 스냅샷 갱신, `upstream.json` 해시 갱신, 3-way 패치 적용 및 패치 파일 갱신을 일괄 수행합니다.
+   - **스냅샷 동기화 (`-sync`)**: 원본 스냅샷 갱신, `upstream.json`의 `base_revision`과 해시 갱신, 3-way 패치 적용 및 패치 파일 갱신을 일괄 수행합니다.
 3. **자동화 및 릴리즈 검증 스크립트 (`./scripts`)**:
-   - `./scripts/check-upstream.sh`: 5중 일관성 및 패치 드리프트를 검증하는 스크립트입니다.
+   - `./scripts/check-upstream.sh`: `go.mod <= base_revision`, 스냅샷 해시 및 패치 드리프트를 검증하는 스크립트입니다.
    - `./scripts/apply-patches.sh`: 원본 스냅샷에 패치를 적용하여 `pkg/analyzer/*.go`를 재생성합니다.
    - `./scripts/update-patches.sh`: `pkg/analyzer/*.go`의 로컬 수정사항으로부터 패치를 갱신합니다.
-   - `./scripts/sync-upstream.sh`: `./cmd/upstreamchecker -sync`를 통해 `go.mod` 버전에 맞추어 스냅샷과 패치를 동기화합니다.
-   - `./scripts/release.sh`: 릴리즈 태그 생성 전 워킹 트리 상태, 5중 일관성, 전체 테스트 통과 여부를 검증하는 릴리즈 게이트키퍼 스크립트입니다.
+   - `./scripts/sync-upstream.sh`: `./cmd/upstreamchecker -sync`를 통해 `base_revision`(또는 `-target <rev>`)에 맞추어 스냅샷과 패치를 동기화합니다.
+   - `./scripts/release.sh`: 릴리즈 태그 생성 전 워킹 트리 상태, 업스트림 일관성, `go vet ./...` (`stdversion`), 전체 테스트 통과 여부를 검증하는 릴리즈 게이트키퍼 스크립트입니다.
 
 ---
 

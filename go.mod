@@ -1,6 +1,6 @@
 module github.com/routis819/goaugtype
 
-go 1.27.3
+go 1.24.0
 
 require golang.org/x/tools v0.37.0
 
