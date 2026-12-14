@@ -127,7 +127,7 @@ When modifying the patched files (`pkg/analyzer/typeterm.go` or `pkg/analyzer/te
 
 ### 4. Synchronizing with a New Upstream Go Release
 
-**Principle**: [`go.mod`](./go.mod) is the single source of truth for the minimum supported Go version (`go 1.24.0`, keeping broad compatibility for downstream consumers like `golangci-lint`), and [`upstream.json`](./upstream.json) (`base_revision`) is the single source of truth for the upstream `src/go/types` snapshot revision (`go.mod <= base_revision`).
+**Principle**: [`go.mod`](./go.mod) is the single source of truth for the minimum supported Go version (keeping broad compatibility for downstream consumers like `golangci-lint`), and [`upstream.json`](./upstream.json) (`base_revision`) is the single source of truth for the upstream `src/go/types` snapshot revision (`go.mod <= base_revision`).
 
 When synchronizing with a new upstream Go release (e.g., `go1.28.0`):
 

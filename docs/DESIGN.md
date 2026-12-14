@@ -178,7 +178,7 @@ To reliably track whether the 7 reference files in `src/go/types/{typeset,termli
      - **Latest Release (`-target latest`)**: Resolves the latest official release tag (`go1.x.y`) from `golang/go` on GitHub.
      - **Local Toolchain (`-target local`)**: Compares against local `$(go env GOROOT)/src/go/types`.
      - **Explicit Target (`-target <revision>`)**: Compares against a specific tag or commit SHA.
-     - **Synchronization (`-sync`)**: Synchronizes pristine snapshots, updates `base_revision` and `sha256` hashes in `upstream.json`, applies patches via 3-way merge, and refreshes patches.
+     - **Synchronization (`-sync`)**: Synchronizes pristine snapshots, updates `base_revision` and `sha256` hashes in `upstream.json`, and applies patches via 3-way merge.
 3. **Automation & Release Verification Scripts (`./scripts`)**:
    - `./scripts/check-upstream.sh`: Invokes `./cmd/upstreamchecker` to verify `go.mod <= base_revision`, snapshot hashes, and patch drift.
    - `./scripts/apply-patches.sh`: Applies unified patches onto pristine snapshots to regenerate `pkg/analyzer/*.go`.

@@ -25,7 +25,6 @@ engine: "Core Static Analysis Engine (pkg/analyzer)" {
   builder: "Pass 2: Registry & TypeSet Builder\n(BuildRegistry)"
   registry: "Registry & SumTypeSet\n(adt.go + typeterm/termlist/typeset.go)" {
     shape: class
-    UpstreamBaseRevision: "const string"
     tset: "*_TypeSet (go/types)"
     ConcreteTerms: "[]types.Type (Identical)"
     IfaceTerms: "[]types.Type (Implements)"
@@ -61,7 +60,6 @@ gostd: "Go Standard Library & golang.org/x/tools" {
 }
 
 tooling.goaugtype -> engine.run
-tooling.upstreamchecker -> engine.registry: "verifies UpstreamBaseRevision"
 engine.collector -> gostd.go_types
 engine.builder -> gostd.go_types
 engine.checker -> gostd.go_types

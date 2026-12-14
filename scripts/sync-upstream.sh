@@ -9,8 +9,8 @@ usage() {
 Usage: $(basename "$0") [flags]
 
 Synchronizes internal/upstream/testdata/gotypes/*.go and upstream.json with the Go version
-specified in upstream.json's base_revision (or a target revision specified via -target), applies patches
-to pkg/analyzer via 3-way merge, and refreshes the unified diff patches.
+specified in upstream.json's base_revision (or a target revision specified via -target), and applies patches
+to pkg/analyzer via 3-way merge.
 
 Flags:
   -target <rev>    Target revision to synchronize with (default: base_revision from upstream.json; 'latest' for latest GitHub release; 'local' for GOROOT; or explicit tag/commit)
