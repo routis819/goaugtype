@@ -43,10 +43,10 @@ goaugtype/
 │       ├── testdata/gotypes/   # 100% byte-for-byte unmodified snapshots of 7 src/go/types files
 │       └── patches/            # Unified diff (.patch) files for patched files (typeterm, termlist)
 ├── scripts/
-│   ├── check-upstream.sh       # 5-way consistency and patch drift verification
+│   ├── check-upstream.sh       # Upstream consistency and patch drift verification
 │   ├── apply-patches.sh        # Regenerates pkg/analyzer/*.go from snapshots + patches
 │   ├── update-patches.sh       # Regenerates patches from local edits in pkg/analyzer/
-│   ├── sync-upstream.sh        # Syncs snapshots with go.mod Go version & applies 3-way merge
+│   ├── sync-upstream.sh        # Syncs snapshots with target Go revision & applies 3-way merge
 │   └── release.sh              # Release gatekeeper pipeline (--check-only or <tag>)
 ├── docs/                       # Specifications, architecture, and diagrams
 ├── upstream.json               # Declarative mapping (dirs, base_revision, files[] with SHA-256)
@@ -116,7 +116,7 @@ When modifying the patched files (`pkg/analyzer/typeterm.go` or `pkg/analyzer/te
    ```bash
    ./scripts/update-patches.sh
    ```
-4. **Verify 5-way consistency and patch drift**:
+4. **Verify upstream consistency and patch drift**:
    ```bash
    ./scripts/check-upstream.sh -target local
    ```
@@ -127,33 +127,24 @@ When modifying the patched files (`pkg/analyzer/typeterm.go` or `pkg/analyzer/te
 
 ### 4. Synchronizing with a New Upstream Go Release
 
-**Principle**: The `go` version directive in [`go.mod`](./go.mod) is the canonical single source of truth. `UpstreamBaseRevision` in [`pkg/analyzer/adt.go`](./pkg/analyzer/adt.go) and `base_revision` in [`upstream.json`](./upstream.json) must always match the Go version declared in `go.mod` (`"go" + <go.mod version>`).
+**Principle**: [`go.mod`](./go.mod) is the single source of truth for the minimum supported Go version (`go 1.24.0`, keeping broad compatibility for downstream consumers like `golangci-lint`), and [`upstream.json`](./upstream.json) (`base_revision`) is the single source of truth for the upstream `src/go/types` snapshot revision (`go.mod <= base_revision`).
 
-When upgrading the project's Go version in `go.mod` (e.g., to `1.28.0`):
+When synchronizing with a new upstream Go release (e.g., `go1.28.0`):
 
-1. **Update the `go` version in [`go.mod`](./go.mod)**:
-   ```go
-   go 1.28.0
-   ```
-2. **Align `UpstreamBaseRevision` with `go.mod`** in [`pkg/analyzer/adt.go`](./pkg/analyzer/adt.go):
-   ```go
-   const UpstreamBaseRevision = "go1.28.0"
-   ```
-3. **Synchronize snapshots and apply 3-way merge** (without needing `-target`, as it automatically resolves from `go.mod`):
+1. **Synchronize snapshots and apply 3-way merge** using `-target`:
    ```bash
-   ./scripts/sync-upstream.sh
+   ./scripts/sync-upstream.sh -target go1.28.0
    ```
    This command:
-   - Reads the target Go version directly from `go.mod` (`go1.28.0`).
-   - Fetches the new upstream files from `golang/go`.
+   - Fetches the new upstream files for `go1.28.0` from `golang/go`.
    - Updates `internal/upstream/testdata/gotypes/*.go`.
-   - Computes new SHA-256 hashes in `upstream.json`.
+   - Updates `base_revision` and SHA-256 hashes in `upstream.json`.
    - Applies existing patches via `git apply --3way`.
-4. **Refresh patches** if line offsets shifted:
+2. **Refresh patches** if line offsets shifted:
    ```bash
    ./scripts/update-patches.sh
    ```
-5. **Verify everything passes**:
+3. **Verify everything passes** (including `go vet` `stdversion` checks against `go.mod`):
    ```bash
    ./scripts/release.sh --check-only
    ```
@@ -177,7 +168,7 @@ git push origin v0.3.0
 
 ## Engineering Guidelines
 
-1. **Align `UpstreamBaseRevision` with `go.mod`**: `UpstreamBaseRevision` in [`pkg/analyzer/adt.go`](./pkg/analyzer/adt.go) and `base_revision` in [`upstream.json`](./upstream.json) must always match the `go` version specified in [`go.mod`](./go.mod) (e.g., `go 1.27.3` → `UpstreamBaseRevision = "go1.27.3"`).
+1. **Maintain `go.mod <= upstream.json base_revision`**: [`go.mod`](./go.mod) declares the minimum supported Go version while [`upstream.json`](./upstream.json)'s `base_revision` tracks the upstream snapshot revision; `cmd/upstreamchecker` enforces `go.mod <= base_revision`.
 2. **Maintain Minimal Diff**: When modifying ported files, keep diffs against upstream minimal. Mark all custom code with `// [goaugtype]`.
 3. **Preserve Disjoint Union Invariant**: Every sum type must strictly enforce pairwise disjointness across all flattened terms. Never allow `any` or subtype collisions ($C \subset I$, $I_1 \subseteq I_2$) in sum types.
 4. **Verify with `gopls`**: Ensure zero diagnostics across all packages prior to submitting pull requests.

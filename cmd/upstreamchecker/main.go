@@ -387,27 +387,9 @@ func readGoModRevision(rootDir string) (string, error) {
 	return "", fmt.Errorf("go version directive not found in %s", goModFile)
 }
 
-func getAnalyzerUpstreamBaseRevision(rootDir string) (string, error) {
-	adtFile := filepath.Join(rootDir, "pkg/analyzer/adt.go")
-	data, err := os.ReadFile(adtFile)
-	if err != nil {
-		return "", err
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "const UpstreamBaseRevision") {
-			parts := strings.Split(line, "=")
-			if len(parts) == 2 {
-				return strings.Trim(strings.TrimSpace(parts[1]), `"`), nil
-			}
-		}
-	}
-	return "", fmt.Errorf("UpstreamBaseRevision not found in %s", adtFile)
-}
-
 func main() {
 	configPath := flag.String("config", "upstream.json", "path to config file")
-	targetFlag := flag.String("target", "", "target revision to compare against (empty for go.mod version, 'latest' for latest official release, 'local' for GOROOT, or explicit tag/branch/commit)")
+	targetFlag := flag.String("target", "", "target revision to compare against (empty for upstream.json base_revision, 'latest' for latest official release, 'local' for GOROOT, or explicit tag/branch/commit)")
 	syncFlag := flag.Bool("sync", false, "synchronize local upstream snapshots, upstream.json, and ported files with the target revision")
 	applyPatchesFlag := flag.Bool("apply-patches", false, "apply upstream patches to pkg/analyzer")
 	updatePatchesFlag := flag.Bool("update-patches", false, "generate/update upstream patches from pkg/analyzer")
@@ -450,21 +432,15 @@ func main() {
 		os.Exit(0)
 	}
 
-	goModRev, err := readGoModRevision(rootDir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error reading go.mod: %v\n", err)
-		os.Exit(1)
-	}
-
 	if !*syncFlag {
-		adtBaseRevision, err := getAnalyzerUpstreamBaseRevision(rootDir)
+		goModRev, err := readGoModRevision(rootDir)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error checking UpstreamBaseRevision: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error reading go.mod: %v\n", err)
 			os.Exit(1)
 		}
-		if cfg.BaseRevision != adtBaseRevision || cfg.BaseRevision != goModRev || adtBaseRevision != goModRev {
-			fmt.Fprintf(os.Stderr, "version consistency mismatch:\n  go.mod:                        %s\n  analyzer.UpstreamBaseRevision: %s\n  upstream.json base_revision:   %s\n",
-				goModRev, adtBaseRevision, cfg.BaseRevision)
+		if version.IsValid(goModRev) && version.IsValid(cfg.BaseRevision) && version.Compare(goModRev, cfg.BaseRevision) > 0 {
+			fmt.Fprintf(os.Stderr, "version ordering violation: go.mod (%s) must be <= upstream.json base_revision (%s)\n",
+				goModRev, cfg.BaseRevision)
 			os.Exit(1)
 		}
 
@@ -495,8 +471,12 @@ func main() {
 		}
 		targetRevision = tag
 	case "":
+		if cfg.BaseRevision == "" {
+			fmt.Fprintf(os.Stderr, "Error: base_revision is empty in %s and -target was not specified\n", *configPath)
+			os.Exit(1)
+		}
 		isLocal = false
-		targetRevision = goModRev
+		targetRevision = cfg.BaseRevision
 	default:
 		isLocal = false
 		targetRevision = *targetFlag

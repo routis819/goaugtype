@@ -56,20 +56,20 @@ else
   fi
 fi
 
-# Step 2: Verify 5-way upstream consistency (go.mod ↔ UpstreamBaseRevision ↔ upstream.json ↔ snapshots + patches ↔ upstream golang/go).
-echo "==> Step 2: Verifying 5-way upstream consistency..."
+# Step 2: Verify upstream consistency (go.mod <= upstream.json <-> snapshots + patches <-> upstream golang/go).
+echo "==> Step 2: Verifying upstream consistency..."
 if ! ./scripts/check-upstream.sh; then
-  echo "Error: Step 2 verification failed: 5-way upstream consistency check failed." >&2
+  echo "Error: Step 2 verification failed: upstream consistency check failed." >&2
   FAILED=1
   if [[ "$CHECK_ONLY" == false ]]; then
     exit 1
   fi
 fi
 
-# Step 3: Run full test suite.
-echo "==> Step 3: Running test suite..."
-if ! go test -v ./...; then
-  echo "Error: Step 3 test suite failed." >&2
+# Step 3: Run go vet (including stdversion check against go.mod) and full test suite.
+echo "==> Step 3: Running go vet and test suite..."
+if ! go vet ./... || ! go test -v ./...; then
+  echo "Error: Step 3 vet/test suite failed." >&2
   FAILED=1
   if [[ "$CHECK_ONLY" == false ]]; then
     exit 1

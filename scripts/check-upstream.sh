@@ -8,16 +8,14 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [flags]
 
-Verifies 5-way upstream consistency between:
-  1. go version directive in go.mod
-  2. analyzer.UpstreamBaseRevision in pkg/analyzer/adt.go
-  3. base_revision and files[].sha256 in upstream.json
-  4. internal/upstream/testdata/gotypes/*.go and internal/upstream/patches/*.patch drift check
-  5. Target revision (default: go version from go.mod; 'latest' for latest GitHub release; 'local' for GOROOT; or explicit tag/commit)
+Verifies upstream consistency using upstream.json as the single source of truth:
+  1. go.mod <= base_revision and files[].sha256 in upstream.json
+  2. internal/upstream/testdata/gotypes/*.go and internal/upstream/patches/*.patch drift check
+  3. Target revision (default: base_revision from upstream.json; 'latest' for latest GitHub release; 'local' for GOROOT; or explicit tag/commit)
 
 Flags:
   -config <path>   Path to config file (default: upstream.json)
-  -target <rev>    Target revision to compare against (default: go version from go.mod; 'latest' for latest GitHub release; 'local' for GOROOT; or explicit tag/commit)
+  -target <rev>    Target revision to compare against (default: base_revision from upstream.json; 'latest' for latest GitHub release; 'local' for GOROOT; or explicit tag/commit)
   -h, --help       Show this help message
 EOF
   exit 0

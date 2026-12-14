@@ -11,7 +11,7 @@ For detailed language specifications and rationale aligned with [golang/go#57644
 `goaugtype` is structured into three primary layers:
 1. **CLI & Driver Layer (`cmd/goaugtype`)**: Wraps the analyzer with `golang.org/x/tools/go/analysis/singlechecker` for standalone CLI execution and standard linter integration.
 2. **Core Analysis Engine (`pkg/analyzer`)**: Implements the two-pass AST/type-set static analyzer ([`adt.go`](../pkg/analyzer/adt.go), [`check.go`](../pkg/analyzer/check.go), and the 7 `go/types`-ported files [`typeterm.go`](../pkg/analyzer/typeterm.go), [`termlist.go`](../pkg/analyzer/termlist.go), [`typeset.go`](../pkg/analyzer/typeset.go), [`union.go`](../pkg/analyzer/union.go), [`instantiate.go`](../pkg/analyzer/instantiate.go), [`operand.go`](../pkg/analyzer/operand.go), and [`assignments.go`](../pkg/analyzer/assignments.go)).
-3. **Upstream Synchronization, Patch Pipeline & Release Gatekeeper (`cmd/upstreamchecker`, `internal/upstream/`, `scripts/`, `upstream.json`)**: Keeps pristine `src/go/types` snapshots in `internal/upstream/testdata/gotypes/`, applies unified diffs from `internal/upstream/patches/` via `go generate ./...` or `./scripts/apply-patches.sh`, and enforces 5-way drift-free synchronization across Go releases (`go.mod` ↔ `UpstreamBaseRevision` ↔ `upstream.json` ↔ local snapshots + patches ↔ upstream `golang/go`).
+3. **Upstream Synchronization, Patch Pipeline & Release Gatekeeper (`cmd/upstreamchecker`, `internal/upstream/`, `scripts/`, `upstream.json`)**: Keeps pristine `src/go/types` snapshots in `internal/upstream/testdata/gotypes/`, applies unified diffs from `internal/upstream/patches/` via `go generate ./...` or `./scripts/apply-patches.sh`, and enforces `go.mod <= upstream.json` (`base_revision` SSOT) along with snapshot/patch consistency against upstream `golang/go`.
 
 ![Architecture Topology](./diagrams/architecture-topology.svg)
 *Source: [`docs/diagrams/architecture-topology.d2`](./docs/diagrams/architecture-topology.d2)*
@@ -42,7 +42,6 @@ flowchart TB
     CLI --> Entry
     Scripts --> UCheck
     UCheck --> UJSON
-    UCheck -. "verifies UpstreamBaseRevision" .-> Registry
 
     Entry --> Collector
     Collector --> Builder
@@ -274,7 +273,7 @@ To keep the `go/types`-based engine maintainable and verifiable, `goaugtype` sto
 - **Patched Files (`typeterm.go`, `termlist.go`)**: Directly generated from pristine snapshots using unified diff patches in [`internal/upstream/patches/`](../internal/upstream/patches) (`go generate ./...` or `./scripts/apply-patches.sh`).
 - **Monitored Reference Files (`typeset.go`, `union.go`, `instantiate.go`, `operand.go`, `assignments.go`)**: Tracked as snapshot-only entries (`snapshot` + `sha256` in `upstream.json`) to detect upstream changes, while their `pkg/analyzer/` counterparts are maintained as native `goaugtype` adapters operating on `*types.Info`.
 
-`go.mod` serves as the canonical single source of truth for the target Go version. `cmd/upstreamchecker`, `scripts/*.sh`, and `scripts/release.sh` enforce a 5-way consistency check (`go.mod` ↔ `UpstreamBaseRevision` constant ↔ `upstream.json` ↔ local pristine snapshots + patches ↔ upstream `golang/go` release):
+`go.mod` serves as the SSOT for the minimum supported Go version, and `upstream.json`'s `base_revision` serves as the SSOT for the upstream snapshot revision. `cmd/upstreamchecker`, `scripts/*.sh`, and `scripts/release.sh` verify `go.mod <= base_revision`, local snapshot hashes, patch drift, and `go vet` (`stdversion`) compatibility:
 
 | Upstream `golang/go` Source | Pristine Snapshot | Tracking Mode / Patch File | `pkg/analyzer` File | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
@@ -289,27 +288,25 @@ To keep the `go/types`-based engine maintainable and verifiable, `goaugtype` sto
 ```mermaid
 flowchart LR
     subgraph Repo["goaugtype Repository"]
-        GoMod["go.mod<br/>canonical Go version"]
-        AdtConst["pkg/analyzer/adt.go<br/>UpstreamBaseRevision + //go:generate"]
+        GoMod["go.mod<br/>minimum Go version (SSOT)"]
+        GoGen["pkg/analyzer/adt.go<br/>//go:generate apply-patches"]
         Snapshots["internal/upstream/testdata/gotypes/<br/>7 Pristine go/types Files"]
-        Patches["internal/upstream/patches/<br/>7 Unified Diff (.patch) Files"]
+        Patches["internal/upstream/patches/<br/>Unified Diff (.patch) Files"]
         Ported["pkg/analyzer/<br/>{typeterm,termlist,typeset,union,<br/>instantiate,operand,assignments}.go"]
-        Config["upstream.json<br/>base_revision, directory paths & files[]"]
+        Config["upstream.json<br/>base_revision (SSOT), paths & files[]"]
         ReleaseSh["scripts/*.sh & release pipeline"]
     end
 
     subgraph Upstream["golang/go (GitHub / Local GOROOT)"]
-        Tags["Target Release Tag / GOROOT<br/>(matching go.mod)"]
+        Tags["Target Release Tag / GOROOT<br/>(matching base_revision)"]
         Files["src/go/types/<br/>{typeset,termlist,typeterm,union,<br/>instantiate,assignments,operand}.go"]
     end
 
     Snapshots -->|"git apply --3way<br/>(go generate / apply-patches.sh)"| Ported
     Patches -->|"git apply --3way"| Ported
     Ported -. "git diff --no-index<br/>(update-patches.sh)" .-> Patches
-    ReleaseSh -->|"1. Verify clean tree, 5-way consistency & patch drift"| Ported
-    GoMod <-->|"Must equal"| AdtConst
-    GoMod <-->|"Must equal"| Config
-    AdtConst <-->|"Must equal"| Config
+    ReleaseSh -->|"1. Verify clean tree, go vet & patch drift"| Ported
+    GoMod -->|"Must be <= base_revision"| Config
     Snapshots <-->|"SHA-256 must equal"| Config
     Config <-->|"Must equal target tag & SHA-256"| Files
     ReleaseSh -->|"2. Check upstream target tag"| Tags

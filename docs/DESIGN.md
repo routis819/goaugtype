@@ -125,7 +125,7 @@ A non-`nil` value whose type is outside the sum type's type set must not be stor
 
 Go's standard library `go/types` package (`typeset.go`, `termlist.go`, `typeterm.go`, `union.go`, `instantiate.go`, `operand.go`, `assignments.go`) already implements type set operations, union overlapping checks, `implements`, and assignment/tuple decomposition, and `golang.org/x/tools/internal/typeparams/copytermlist.go` similarly ports this logic.
 
-[`go.mod`](../go.mod)'s `go` directive is the canonical single source of truth for the target Go version. `UpstreamBaseRevision` in [`pkg/analyzer/adt.go`](../pkg/analyzer/adt.go) and `base_revision` in [`upstream.json`](../upstream.json) must always match `go.mod`. `cmd/upstreamchecker` and `scripts/release.sh` enforce 5-way consistency (`go.mod` ↔ `UpstreamBaseRevision` ↔ `upstream.json` ↔ snapshots + patches ↔ upstream `golang/go`).
+[`go.mod`](../go.mod) is the single source of truth for the minimum supported Go version, and [`upstream.json`](../upstream.json)'s `base_revision` is the single source of truth for the upstream `src/go/types` snapshot revision. `cmd/upstreamchecker` and `scripts/release.sh` enforce `go.mod <= base_revision` along with snapshot hash and patch drift consistency (`upstream.json` ↔ snapshots + patches ↔ upstream `golang/go`), plus `go vet` (`stdversion`) checks against `go.mod`.
 
 #### Upstream (`src/go/types`) to `pkg/analyzer` File & Patch Mapping
 All 7 upstream files are stored **100% unmodified** in [`internal/upstream/testdata/gotypes/`](../internal/upstream/testdata/gotypes) and tracked in [`upstream.json`](../upstream.json) under two categories: **Patched files** (`typeterm.go`, `termlist.go` generated via unified diff patches in [`internal/upstream/patches/`](../internal/upstream/patches)) and **Monitored reference files** (`typeset.go`, `union.go`, `instantiate.go`, `operand.go`, `assignments.go` tracked as snapshot-only while maintained natively in [`pkg/analyzer/`](../pkg/analyzer)):
@@ -169,23 +169,22 @@ type SumTypeSet struct {
 #### Automated Upstream (`golang/go`) Revision Tracking Strategy
 To reliably track whether the 7 reference files in `src/go/types/{typeset,termlist,typeterm,union,instantiate,assignments,operand}.go` (mirrored from `src/cmd/compile/internal/types2/`) change in future Go releases, the repository includes a configuration file, a dedicated CLI tool (`./cmd/upstreamchecker`), and wrapper scripts (`./scripts`):
 
-1. **Baseline Revision Configuration (`upstream.json`) & Code Constant (`analyzer.UpstreamBaseRevision`)**:
-   - `go.mod` is the canonical single source of truth for the target Go version.
-   - `upstream.json` records directory mappings (`snapshot_dir`, `patch_dir`, `target_dir`), the target Go revision (`base_revision`), and declarative file specifications under `files` (`upstream`, `snapshot`, `patch`, `target`, `sha256`).
-   - `pkg/analyzer/adt.go` defines `UpstreamBaseRevision` matching `go.mod`.
+1. **Baseline Revision Configuration (`upstream.json`)**:
+   - `upstream.json` is the single source of truth for the baseline `golang/go` snapshot tag (`base_revision`), directory mappings (`snapshot_dir`, `patch_dir`, `target_dir`), and declarative file specifications under `files` (`upstream`, `snapshot`, `patch`, `target`, `sha256`).
+   - `go.mod` independently specifies the minimum supported Go version (`go.mod <= base_revision`).
 2. **Comparison & Verification CLI (`./cmd/upstreamchecker`)**:
-   - A standalone Go tool that compares SHA-256 file hashes across local files and remote GitHub tags:
-     - **Default (no arguments)**: Compares against the Go version declared in `go.mod`, enforcing 5-way consistency.
+   - A standalone Go tool that verifies `go.mod <= base_revision`, local snapshot hashes, and patch drift, and compares SHA-256 file hashes against local or remote Go releases:
+     - **Default (no arguments)**: Compares against `base_revision` declared in `upstream.json`.
      - **Latest Release (`-target latest`)**: Resolves the latest official release tag (`go1.x.y`) from `golang/go` on GitHub.
      - **Local Toolchain (`-target local`)**: Compares against local `$(go env GOROOT)/src/go/types`.
      - **Explicit Target (`-target <revision>`)**: Compares against a specific tag or commit SHA.
      - **Synchronization (`-sync`)**: Synchronizes pristine snapshots, updates `base_revision` and `sha256` hashes in `upstream.json`, applies patches via 3-way merge, and refreshes patches.
 3. **Automation & Release Verification Scripts (`./scripts`)**:
-   - `./scripts/check-upstream.sh`: Invokes `./cmd/upstreamchecker` to verify 5-way consistency and patch drift.
+   - `./scripts/check-upstream.sh`: Invokes `./cmd/upstreamchecker` to verify `go.mod <= base_revision`, snapshot hashes, and patch drift.
    - `./scripts/apply-patches.sh`: Applies unified patches onto pristine snapshots to regenerate `pkg/analyzer/*.go`.
    - `./scripts/update-patches.sh`: Updates patches from local edits in `pkg/analyzer/*.go`.
-   - `./scripts/sync-upstream.sh`: Synchronizes upstream snapshots and `upstream.json` with `go.mod` via `./cmd/upstreamchecker -sync`.
-   - `./scripts/release.sh`: Release gatekeeper script enforcing clean working tree, 5-way consistency, and passing test suite.
+   - `./scripts/sync-upstream.sh`: Synchronizes upstream snapshots and `upstream.json` with `base_revision` (or `-target <rev>`) via `./cmd/upstreamchecker -sync`.
+   - `./scripts/release.sh`: Release gatekeeper script enforcing clean working tree, upstream consistency, `go vet ./...` (`stdversion`), and passing test suite.
 
 ---
 

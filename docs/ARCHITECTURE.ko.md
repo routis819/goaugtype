@@ -12,7 +12,7 @@
 
 1. **CLI 및 드라이버 계층 (`cmd/goaugtype`)**: `golang.org/x/tools/go/analysis/singlechecker`를 통해 독립 실행형 린터 CLI 및 외부 린터 연동을 제공합니다.
 2. **코어 정적 분석 엔진 (`pkg/analyzer`)**: AST/주석 수집, `SumTypeSet` 타입 셋 구성, 8가지 할당/변환/단언 경로 및 `type switch` 완전성 검증을 수행합니다 ([`adt.go`](../pkg/analyzer/adt.go), [`check.go`](../pkg/analyzer/check.go) 및 `go/types`에서 1:1로 포팅/생성된 7개 파일 [`typeterm.go`](../pkg/analyzer/typeterm.go), [`termlist.go`](../pkg/analyzer/termlist.go), [`typeset.go`](../pkg/analyzer/typeset.go), [`union.go`](../pkg/analyzer/union.go), [`instantiate.go`](../pkg/analyzer/instantiate.go), [`operand.go`](../pkg/analyzer/operand.go), [`assignments.go`](../pkg/analyzer/assignments.go)).
-3. **업스트림 스냅샷·패치 파이프라인 및 릴리즈 게이트키퍼 (`cmd/upstreamchecker`, `internal/upstream/`, `scripts/`, `upstream.json`)**: `src/go/types` 원본 7개 파일을 [`internal/upstream/testdata/gotypes/`](../internal/upstream/testdata/gotypes)에 무수정 보관하고, [`internal/upstream/patches/`](../internal/upstream/patches)의 패치를 `go generate ./...` 또는 `./scripts/apply-patches.sh`로 적용하며, `go.mod` ↔ `UpstreamBaseRevision` ↔ `upstream.json` ↔ 원본 스냅샷 + 패치 ↔ 업스트림 `golang/go`의 5중 일관성을 검증합니다.
+3. **업스트림 스냅샷·패치 파이프라인 및 릴리즈 게이트키퍼 (`cmd/upstreamchecker`, `internal/upstream/`, `scripts/`, `upstream.json`)**: `src/go/types` 원본 7개 파일을 [`internal/upstream/testdata/gotypes/`](../internal/upstream/testdata/gotypes)에 무수정 보관하고, [`internal/upstream/patches/`](../internal/upstream/patches)의 패치를 `go generate ./...` 또는 `./scripts/apply-patches.sh`로 적용하며, `upstream.json`의 `base_revision`을 SSOT로 삼아 `go.mod <= base_revision` 불변식과 스냅샷·패치 일관성을 검증합니다.
 
 ![Architecture Topology](./diagrams/architecture-topology.svg)
 *원본 소스: [`docs/diagrams/architecture-topology.d2`](./diagrams/architecture-topology.d2)*
@@ -43,7 +43,6 @@ flowchart TB
     CLI --> Entry
     Scripts --> UCheck
     UCheck --> UJSON
-    UCheck -. "UpstreamBaseRevision 일치 검증" .-> Registry
 
     Entry --> Collector
     Collector --> Builder
@@ -275,7 +274,7 @@ sequenceDiagram
 - **패치 후 사용 파일 (`typeterm.go`, `termlist.go`)**: [`internal/upstream/patches/`](../internal/upstream/patches)에 Unified Diff 패치 파일을 관리하며 `go generate ./...` 또는 `./scripts/apply-patches.sh`로 생성합니다.
 - **감시 전용 참조 파일 (`typeset.go`, `union.go`, `instantiate.go`, `operand.go`, `assignments.go`)**: 업스트림 변경 감지를 위해 스냅샷과 해시(`snapshot` + `sha256`)만 추적하며, `pkg/analyzer/` 내 동명 파일들은 `*types.Info`를 소비하는 `goaugtype` 고유 어댑터 소스로 직접 유지보수합니다.
 
-`go.mod`의 `go` 버전이 기준 버전의 단일 진실 공급원(Single Source of Truth)으로 동작하며, `cmd/upstreamchecker`, `scripts/*.sh`, `scripts/release.sh`는 **`go.mod` ↔ 코드 상수(`UpstreamBaseRevision`) ↔ `upstream.json` ↔ 로컬 원본 스냅샷 + 패치 적용 결과물 ↔ 업스트림 Go 릴리즈**의 5중 무결성을 강제합니다:
+`go.mod`는 최소 지원 Go 버전의 SSOT이며, `upstream.json`의 `base_revision`은 업스트림 스냅샷 리비전의 SSOT입니다. `cmd/upstreamchecker`, `scripts/*.sh`, `scripts/release.sh`는 **`go.mod <= base_revision` 불변식, 로컬 원본 스냅샷 해시 + 패치 드리프트, 업스트림 Go 릴리즈와의 일치 여부, 그리고 `go vet` (`stdversion`) 호환성**을 검증합니다:
 
 | 업스트림 `golang/go` 원본 | 로컬 무수정 스냅샷 | 추적 모드 / 패치 파일 | `pkg/analyzer` 파일 | 주요 역할 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -290,27 +289,25 @@ sequenceDiagram
 ```mermaid
 flowchart LR
     subgraph Repo["goaugtype 레포지토리"]
-        GoMod["go.mod<br/>Go 기준 버전 (단일 진실 공급원)"]
-        AdtConst["pkg/analyzer/adt.go<br/>UpstreamBaseRevision + //go:generate"]
+        GoMod["go.mod<br/>최소 지원 Go 버전 (SSOT)"]
+        GoGen["pkg/analyzer/adt.go<br/>//go:generate apply-patches"]
         Snapshots["internal/upstream/testdata/gotypes/<br/>무수정 원본 스냅샷 7개"]
-        Patches["internal/upstream/patches/<br/>Unified Diff (.patch) 7개"]
+        Patches["internal/upstream/patches/<br/>Unified Diff (.patch) 파일"]
         Ported["pkg/analyzer/<br/>{typeterm,termlist,typeset,union,<br/>instantiate,operand,assignments}.go"]
-        Config["upstream.json<br/>base_revision, 디렉토리 경로 및 files[]"]
+        Config["upstream.json<br/>base_revision (SSOT), 경로 및 files[]"]
         ReleaseSh["scripts/*.sh 및 릴리즈 파이프라인"]
     end
 
     subgraph Upstream["golang/go (GitHub / 로컬 GOROOT)"]
-        Tags["대상 릴리즈 태그 / GOROOT<br/>(go.mod 버전과 일치)"]
+        Tags["대상 릴리즈 태그 / GOROOT<br/>(base_revision과 일치)"]
         Files["src/go/types/<br/>{typeset,termlist,typeterm,union,<br/>instantiate,assignments,operand}.go"]
     end
 
     Snapshots -->|"git apply --3way<br/>(go generate / apply-patches.sh)"| Ported
     Patches -->|"git apply --3way"| Ported
     Ported -. "git diff --no-index<br/>(update-patches.sh)" .-> Patches
-    ReleaseSh -->|"1. 워킹 트리, 5중 일관성 및 패치 드리프트 검증"| Ported
-    GoMod <-->|"반드시 일치"| AdtConst
-    GoMod <-->|"반드시 일치"| Config
-    AdtConst <-->|"반드시 일치"| Config
+    ReleaseSh -->|"1. 워킹 트리, go vet 및 패치 드리프트 검증"| Ported
+    GoMod -->|"<= base_revision 필수"| Config
     Snapshots <-->|"SHA-256 해시 일치"| Config
     Config <-->|"대상 태그 및 SHA-256 일치"| Files
     ReleaseSh -->|"2. 업스트림 대상 버전 대조"| Tags
