@@ -387,6 +387,23 @@ func readGoModRevision(rootDir string) (string, error) {
 	return "", fmt.Errorf("go version directive not found in %s", goModFile)
 }
 
+func verifyGoModOrdering(rootDir, rev, label string) error {
+	goModRev, err := readGoModRevision(rootDir)
+	if err != nil {
+		return err
+	}
+	if !version.IsValid(goModRev) {
+		return fmt.Errorf("invalid go.mod version %q", goModRev)
+	}
+	if !version.IsValid(rev) {
+		return fmt.Errorf("invalid Go version for %s: %q (expected e.g. go1.27.3)", label, rev)
+	}
+	if version.Compare(goModRev, rev) > 0 {
+		return fmt.Errorf("version ordering violation: go.mod (%s) must be <= %s (%s)", goModRev, label, rev)
+	}
+	return nil
+}
+
 func main() {
 	configPath := flag.String("config", "upstream.json", "path to config file")
 	targetFlag := flag.String("target", "", "target revision to compare against (empty for upstream.json base_revision, 'latest' for latest official release, 'local' for GOROOT, or explicit tag/branch/commit)")
@@ -433,14 +450,8 @@ func main() {
 	}
 
 	if !*syncFlag {
-		goModRev, err := readGoModRevision(rootDir)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error reading go.mod: %v\n", err)
-			os.Exit(1)
-		}
-		if version.IsValid(goModRev) && version.IsValid(cfg.BaseRevision) && version.Compare(goModRev, cfg.BaseRevision) > 0 {
-			fmt.Fprintf(os.Stderr, "version ordering violation: go.mod (%s) must be <= upstream.json base_revision (%s)\n",
-				goModRev, cfg.BaseRevision)
+		if err := verifyGoModOrdering(rootDir, cfg.BaseRevision, "upstream.json base_revision"); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 
@@ -480,6 +491,13 @@ func main() {
 	default:
 		isLocal = false
 		targetRevision = *targetFlag
+	}
+
+	if *syncFlag {
+		if err := verifyGoModOrdering(rootDir, targetRevision, "sync target revision"); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	client := &http.Client{Timeout: 30 * time.Second}
