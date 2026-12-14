@@ -180,7 +180,7 @@ type SumTypeSet struct {
    - **최신 릴리즈 (`-target latest`)**: GitHub `golang/go`의 최신 정식 릴리즈 태그와 비교합니다.
    - **로컬 툴체인 (`-target local`)**: 로컬 `$(go env GOROOT)/src/go/types`와 비교합니다.
    - **특정 리비전 지정 (`-target <revision>`)**: 명시된 특정 태그, 커밋 SHA 또는 브랜치와 비교합니다.
-   - **스냅샷 동기화 (`-sync`)**: 원본 스냅샷 갱신, `upstream.json`의 `base_revision`과 해시 갱신, 3-way 패치 적용 및 패치 파일 갱신을 일괄 수행합니다.
+   - **스냅샷 동기화 (`-sync`)**: 원본 스냅샷 갱신, `upstream.json`의 `base_revision`과 해시 갱신, 3-way 패치 적용을 일괄 수행합니다.
 3. **자동화 및 릴리즈 검증 스크립트 (`./scripts`)**:
    - `./scripts/check-upstream.sh`: `go.mod <= base_revision`, 스냅샷 해시 및 패치 드리프트를 검증하는 스크립트입니다.
    - `./scripts/apply-patches.sh`: 원본 스냅샷에 패치를 적용하여 `pkg/analyzer/*.go`를 재생성합니다.
