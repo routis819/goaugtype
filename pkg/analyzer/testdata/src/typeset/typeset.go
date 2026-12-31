@@ -121,6 +121,45 @@ func testStrOrErr() {
 	}
 }
 
+// --- Switch coverage and interface assertions (#30) ---
+
+type LeafAlias = Leaf
+type CustomErr interface{ Error() string }
+
+func (*Leaf) String() string { return "leaf" }
+
+func testSwitchCoverage[T error](nw NodeWalker, x StrOrErr) {
+	switch nw.(type) {
+	case *LeafAlias, *Node, nil:
+	}
+	switch x.(type) {
+	case string, CustomErr, nil:
+	}
+	switch x.(type) {
+	case string, interface{ Error() string }, nil:
+	}
+
+	// A narrower interface covers only some errors.
+	switch x.(type) { // want "non-exhaustive type switch. missing cases: error"
+	case string, nil:
+	case interface {
+		error
+		Unwrap() error
+	}:
+	}
+	switch x.(type) { // want "non-exhaustive type switch. missing cases: error"
+	case string, T, nil:
+	}
+}
+
+func testInterfaceAssertions(nw NodeWalker, x StrOrErr) {
+	_, _ = nw.(fmt.Stringer) // Only *Leaf implements Stringer.
+	_, _ = nw.(io.Closer)    // want "invalid type assertion from sum type: type is not permitted"
+	_, _ = x.(interface{ Unwrap() error })
+	_, _ = x.(io.Closer)
+	_, _ = x.(interface{ Error() int }) // want "invalid type assertion from sum type: type is not permitted"
+}
+
 // --- Nested sum types and subset assignability (#10) ---
 
 //goaugtype:sum int8 | int16

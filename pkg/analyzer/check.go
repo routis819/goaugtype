@@ -207,6 +207,26 @@ func (ispt *inspector) inspect(n ast.Node) bool {
 	return true
 }
 
+// [goaugtype] A type parameter matches its type argument at run time.
+// Its underlying interface only describes the constraint.
+func matchInterface(t types.Type) *types.Interface {
+	if _, ok := types.Unalias(t).(*types.TypeParam); ok {
+		return nil
+	}
+	iface, _ := t.Underlying().(*types.Interface)
+	return iface
+}
+
+// coveringInterface returns the first interface case covering all dynamic types of t.
+func coveringInterface(ifaces []types.Type, t types.Type) types.Type {
+	for _, prev := range ifaces {
+		if iface, ok := prev.Underlying().(*types.Interface); ok && types.Implements(t, iface) {
+			return prev
+		}
+	}
+	return nil
+}
+
 func checkTypeSwitch(tinfo *types.Info, col collected, reg *Registry) []augtError {
 	var errs []augtError
 
@@ -241,15 +261,7 @@ func checkTypeSwitch(tinfo *types.Info, col collected, reg *Registry) []augtErro
 			continue
 		}
 
-		// 3. Track unhandled types using a Set (map)
-		unhandled := make(map[string]bool)
-		for _, ct := range sumt.ConcreteTerms {
-			unhandled[getCanonicalName(ct)] = true
-		}
-		for _, it := range sumt.IfaceTerms {
-			unhandled[getCanonicalName(it)] = true
-		}
-
+		// 3. Track accepted case types for both shadowing and exhaustiveness.
 		var seenConcrete []types.Type
 		var seenIfaces []types.Type
 		nilHandled := false
@@ -304,14 +316,7 @@ func checkTypeSwitch(tinfo *types.Info, col collected, reg *Registry) []augtErro
 						continue
 					}
 
-					var coveredBy types.Type
-					for _, prevIface := range seenIfaces {
-						if iface, ok := prevIface.Underlying().(*types.Interface); ok && types.Implements(tv.Type, iface) {
-							coveredBy = prevIface
-							break
-						}
-					}
-					if coveredBy != nil {
+					if coveredBy := coveringInterface(seenIfaces, tv.Type); coveredBy != nil {
 						errs = append(errs, augtError{
 							err: fmt.Errorf("shadowed type switch case: %s is already covered by %s", getCanonicalName(tv.Type), getCanonicalName(coveredBy)),
 							pos: expr.Pos(),
@@ -319,19 +324,10 @@ func checkTypeSwitch(tinfo *types.Info, col collected, reg *Registry) []augtErro
 						continue
 					}
 
-					if types.IsInterface(tv.Type) {
+					if matchInterface(tv.Type) != nil {
 						seenIfaces = append(seenIfaces, tv.Type)
-						delete(unhandled, getCanonicalName(tv.Type))
-						if iface, ok := tv.Type.Underlying().(*types.Interface); ok {
-							for _, ct := range sumt.ConcreteTerms {
-								if types.Implements(ct, iface) {
-									delete(unhandled, getCanonicalName(ct))
-								}
-							}
-						}
 					} else {
 						seenConcrete = append(seenConcrete, tv.Type)
-						delete(unhandled, getCanonicalName(tv.Type))
 					}
 				}
 			}
@@ -340,17 +336,13 @@ func checkTypeSwitch(tinfo *types.Info, col collected, reg *Registry) []augtErro
 		// 5. Check for exhaustiveness
 		var missing []string
 		for _, ct := range sumt.ConcreteTerms {
-			cName := getCanonicalName(ct)
-			if unhandled[cName] {
-				missing = append(missing, cName)
-				delete(unhandled, cName)
+			if !containsType(seenConcrete, ct) {
+				missing = append(missing, getCanonicalName(ct))
 			}
 		}
 		for _, it := range sumt.IfaceTerms {
-			cName := getCanonicalName(it)
-			if unhandled[cName] {
-				missing = append(missing, cName)
-				delete(unhandled, cName)
+			if coveringInterface(seenIfaces, it) == nil {
+				missing = append(missing, getCanonicalName(it))
 			}
 		}
 
@@ -399,6 +391,23 @@ func checkTypeConversion(tinfo *types.Info, col collected, reg *Registry) []augt
 	return errs
 }
 
+// canAssertFromSum reports whether a value of s can match a non-sum target.
+func canAssertFromSum(s *SumTypeSet, target types.Type) bool {
+	iface := matchInterface(target)
+	if iface == nil {
+		return s.Includes(target)
+	}
+
+	// [goaugtype] With static=false, concrete terms must implement iface,
+	// while open interfaces only need to agree on shared methods.
+	for _, term := range s.tset.terms {
+		if missing, _ := types.MissingMethod(term.typ, iface, false); missing == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func checkTypeAssert(tinfo *types.Info, col collected, reg *Registry) []augtError {
 	var errs []augtError
 	for _, ta := range col.typeAssertExprs {
@@ -422,7 +431,7 @@ func checkTypeAssert(tinfo *types.Info, col collected, reg *Registry) []augtErro
 		}
 
 		if srcSum := reg.Lookup(srcType); srcSum != nil {
-			if !srcSum.IsPermittedCaseType(reg, assertedType) {
+			if !canAssertFromSum(srcSum, assertedType) {
 				errs = append(errs, augtError{
 					err: errors.New("invalid type assertion from sum type: type is not permitted"),
 					pos: ta.Pos(),
