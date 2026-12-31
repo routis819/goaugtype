@@ -68,6 +68,11 @@ func computeUnionTypeSet(reg *Registry, pos token.Pos, sumType types.Type, selfI
 			}
 			// [goaugtype] If t is a nested sum type in reg, expand its leaf terms
 			if nested := reg.Lookup(t); nested != nil {
+				if nested.RawTerms == nil {
+					// Imported facts contain only flattened leaves.
+					leafTerms = append(leafTerms, nested.tset.terms...)
+					continue
+				}
 				cName := getCanonicalName(nested.SumType)
 				if visited[cName] {
 					continue
@@ -75,6 +80,9 @@ func computeUnionTypeSet(reg *Registry, pos token.Pos, sumType types.Type, selfI
 				visited[cName] = true
 				expand(nested.RawTerms)
 				delete(visited, cName)
+			} else if missing := reg.unresolved[types.Unalias(t)]; missing != "" {
+				// A failed import cannot be treated as a regular interface.
+				reg.unresolved[types.Unalias(sumType)] = missing
 			} else if iface, ok := t.Underlying().(*types.Interface); ok {
 				// [goaugtype] Reject empty interface terms (any / interface{})
 				if iface.NumMethods() == 0 {
@@ -92,6 +100,9 @@ func computeUnionTypeSet(reg *Registry, pos token.Pos, sumType types.Type, selfI
 		}
 	}
 	expand(rawTerms)
+	if reg.unresolved[types.Unalias(sumType)] != "" {
+		return nil, errs
+	}
 
 	// 3. Check pairwise disjointness using overlappingTerm (from union.go)
 	for i, t := range leafTerms {

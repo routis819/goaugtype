@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
@@ -30,6 +31,12 @@ func printErrs(errs []augtError, pass *analysis.Pass) {
 }
 
 func run(pass *analysis.Pass) (any, error) {
+	// A file without comments can still use sums declared elsewhere.
+	// Skip only when the whole package has neither comments nor facts.
+	hasComments := slices.ContainsFunc(pass.Files, func(f *ast.File) bool { return len(f.Comments) > 0 })
+	if !hasComments && len(pass.AllObjectFacts()) == 0 {
+		return nil, nil
+	}
 	col, reg := collectInfo(pass)
 	printErrs(col.errs, pass)
 	errs := check(pass.TypesInfo, col, reg)
@@ -149,9 +156,6 @@ type inspector struct {
 }
 
 func (ispt *inspector) inspect(n ast.Node) bool {
-	if ispt.src.cmtmap == nil {
-		return false
-	}
 	switch v := n.(type) {
 	case *ast.CallExpr:
 		ispt.col.callExprs = append(ispt.col.callExprs, v)

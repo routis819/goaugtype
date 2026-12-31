@@ -27,11 +27,21 @@ func getCanonicalName(t types.Type) string {
 type SumTypeFact struct {
 	ConcreteTerms []string
 	IfaceTerms    []string
+	// TermOrigins preserves the declaring package of private fields and
+	// methods in re-exported literals. Concrete terms come first, with an
+	// empty or absent entry meaning the fact's own package.
+	TermOrigins []string
+	// Unresolved identifies a missing leaf in a dependency. In this case
+	// the fact carries no terms and cannot be used for membership checks.
+	Unresolved string
 }
 
 func (*SumTypeFact) AFact() {}
 
 func (f *SumTypeFact) String() string {
+	if f.Unresolved != "" {
+		return "SumTypeFact(unresolved: " + f.Unresolved + ")"
+	}
 	var all []string
 	all = append(all, f.ConcreteTerms...)
 	all = append(all, f.IfaceTerms...)
@@ -98,73 +108,18 @@ func (s *SumTypeSet) IsPermittedCaseType(reg *Registry, caseType types.Type) boo
 }
 
 type Registry struct {
-	pass *analysis.Pass
-	sets []*SumTypeSet
-}
-
-func resolveTypeByCanonicalName(rootPkg *types.Package, ownerPkg *types.Package, name string) types.Type {
-	if strings.HasPrefix(name, "*") {
-		elem := resolveTypeByCanonicalName(rootPkg, ownerPkg, strings.TrimPrefix(name, "*"))
-		if elem == nil {
-			return nil
-		}
-		return types.NewPointer(elem)
-	}
-
-	if obj := types.Universe.Lookup(name); obj != nil {
-		return obj.Type()
-	}
-
-	lastDot := strings.LastIndex(name, ".")
-	if lastDot < 0 {
-		if rootPkg != nil {
-			if obj := rootPkg.Scope().Lookup(name); obj != nil {
-				return obj.Type()
-			}
-		}
-		if ownerPkg != nil {
-			if obj := ownerPkg.Scope().Lookup(name); obj != nil {
-				return obj.Type()
-			}
-		}
-		return nil
-	}
-
-	pkgPath := name[:lastDot]
-	typeName := name[lastDot+1:]
-
-	var findPkg func(p *types.Package, visited map[string]bool) *types.Package
-	findPkg = func(p *types.Package, visited map[string]bool) *types.Package {
-		if p == nil || visited[p.Path()] {
-			return nil
-		}
-		visited[p.Path()] = true
-		if p.Path() == pkgPath || p.Name() == pkgPath {
-			return p
-		}
-		for _, imp := range p.Imports() {
-			if found := findPkg(imp, visited); found != nil {
-				return found
-			}
-		}
-		return nil
-	}
-
-	visited := make(map[string]bool)
-	targetPkg := findPkg(rootPkg, visited)
-	if targetPkg == nil && ownerPkg != nil {
-		targetPkg = findPkg(ownerPkg, visited)
-	}
-	if targetPkg != nil {
-		if obj := targetPkg.Scope().Lookup(typeName); obj != nil {
-			return obj.Type()
-		}
-	}
-	return nil
+	pass       *analysis.Pass
+	sets       []*SumTypeSet
+	packages   map[string]*types.Package
+	origins    map[types.Type]string
+	unresolved map[types.Type]string
 }
 
 func (r *Registry) Lookup(t types.Type) *SumTypeSet {
 	if r == nil || t == nil {
+		return nil
+	}
+	if r.unresolved != nil && r.unresolved[types.Unalias(t)] != "" {
 		return nil
 	}
 	for _, s := range r.sets {
@@ -172,55 +127,30 @@ func (r *Registry) Lookup(t types.Type) *SumTypeSet {
 			return s
 		}
 	}
-	if r.pass != nil {
-		t = types.Unalias(t)
-		if named, ok := t.(*types.Named); ok {
-			obj := named.Obj()
-			if obj != nil && obj.Pkg() != nil && obj.Pkg() != r.pass.Pkg {
-				var fact SumTypeFact
-				if r.pass.ImportObjectFact(obj, &fact) {
-					var concreteTerms []types.Type
-					for _, cName := range fact.ConcreteTerms {
-						if resolved := resolveTypeByCanonicalName(r.pass.Pkg, obj.Pkg(), cName); resolved != nil {
-							concreteTerms = append(concreteTerms, resolved)
-						}
-					}
-					var ifaceTerms []types.Type
-					for _, iName := range fact.IfaceTerms {
-						if resolved := resolveTypeByCanonicalName(r.pass.Pkg, obj.Pkg(), iName); resolved != nil {
-							ifaceTerms = append(ifaceTerms, resolved)
-						}
-					}
-
-					var selfIface *types.Interface
-					if iface, ok := named.Underlying().(*types.Interface); ok {
-						selfIface = iface
-					}
-
-					var terms termlist
-					for _, ct := range concreteTerms {
-						terms = append(terms, &term{tilde: false, typ: ct})
-					}
-					for _, it := range ifaceTerms {
-						terms = append(terms, &term{tilde: false, typ: it})
-					}
-
-					newSet := &SumTypeSet{
-						Name:          obj,
-						SumType:       named,
-						SelfIface:     selfIface,
-						tset:          _TypeSet{terms: terms.norm()},
-						ConcreteTerms: concreteTerms,
-						IfaceTerms:    ifaceTerms,
-						Pos:           obj.Pos(),
-					}
-					r.sets = append(r.sets, newSet)
-					return newSet
-				}
-			}
-		}
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok || r.pass == nil {
+		return nil
 	}
-	return nil
+	obj := named.Obj()
+	if obj.Pkg() == nil || obj.Pkg() == r.pass.Pkg {
+		return nil
+	}
+	var fact SumTypeFact
+	if !r.pass.ImportObjectFact(obj, &fact) {
+		return nil
+	}
+
+	s, missing := r.restoreFact(named, &fact)
+	if s == nil {
+		if r.unresolved == nil {
+			r.unresolved = make(map[types.Type]string)
+		}
+		r.unresolved[named] = missing
+		r.pass.Reportf(r.importPos(obj.Pkg()), "cannot resolve term %q of imported sum type %s", missing, getCanonicalName(named))
+		return nil
+	}
+	r.sets = append(r.sets, s)
+	return s
 }
 
 func shouldExportFact(pass *analysis.Pass, s *SumTypeSet) bool {
@@ -304,8 +234,16 @@ func BuildRegistry(pass *analysis.Pass, rawDecls []goAugADTDecl) (*Registry, []a
 	// Pass 2: Compute _TypeSet and validate union terms via computeUnionTypeSet
 	for _, s := range reg.sets {
 		tset, valErrs := computeUnionTypeSet(reg, s.Pos, s.SumType, s.SelfIface, s.RawTerms)
-		s.tset = *tset
 		errs = append(errs, valErrs...)
+		if tset == nil {
+			// Drivers such as go vet can suppress dependency diagnostics.
+			// Propagate the failure so clients still learn why checking failed.
+			if shouldExportFact(pass, s) {
+				pass.ExportObjectFact(s.Name, &SumTypeFact{Unresolved: reg.unresolved[types.Unalias(s.SumType)]})
+			}
+			continue
+		}
+		s.tset = *tset
 
 		for _, t := range s.tset.terms {
 			if t != nil && t.typ != nil {
@@ -318,18 +256,7 @@ func BuildRegistry(pass *analysis.Pass, rawDecls []goAugADTDecl) (*Registry, []a
 		}
 
 		if len(valErrs) == 0 && shouldExportFact(pass, s) {
-			var concreteNames []string
-			for _, ct := range s.ConcreteTerms {
-				concreteNames = append(concreteNames, getCanonicalName(ct))
-			}
-			var ifaceNames []string
-			for _, it := range s.IfaceTerms {
-				ifaceNames = append(ifaceNames, getCanonicalName(it))
-			}
-			pass.ExportObjectFact(s.Name, &SumTypeFact{
-				ConcreteTerms: concreteNames,
-				IfaceTerms:    ifaceNames,
-			})
+			pass.ExportObjectFact(s.Name, reg.factFor(s))
 		}
 	}
 
