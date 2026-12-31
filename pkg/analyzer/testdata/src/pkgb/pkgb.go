@@ -46,3 +46,37 @@ func testCrossPackage() {
 	case *pkga.Alpha:
 	}
 }
+
+//goaugtype:sum pkga.Result | int
+type Nested any // want Nested:"SumTypeFact.*pkga.Alpha.*pkga.Beta.*int.*error"
+
+//goaugtype:sum pkga.Result | *pkga.Alpha // want "duplicate concrete type"
+type duplicate any
+
+func testNested(v Nested, r pkga.Result, err error) {
+	v = r
+	v = &pkga.Beta{}
+	v = err
+	r = v // want "invalid assigning"
+	switch v.(type) {
+	case *pkga.Alpha, *pkga.Beta, int, error, nil:
+	}
+	switch v.(type) { // want "missing cases: .*pkga.Alpha, .*pkga.Beta, error"
+	case int, nil:
+	}
+}
+
+//goaugtype:sum pkga.Private | int
+type Wrapped any // want Wrapped:"SumTypeFact.*struct.*int.*sealed"
+
+var Record struct{ id int }
+
+type Other struct{}
+
+func (Other) sealed() {}
+
+type data = pkga.Data
+type sealed = pkga.Sealed
+
+//goaugtype:sum data | sealed | bool
+type ViaAliases any // want ViaAliases:"SumTypeFact.*bool"
